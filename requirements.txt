@@ -1,0 +1,10 @@
+# Python 3.12 (use `uv venv --python 3.12 .venv`); 3.14 lacks CV/torch wheels.
+opencv-python>=4.13
+numpy>=2.0
+pillow>=11
+imageio-ffmpeg>=0.6      # bundled ffmpeg fallback for HEVC/other phone codecs
+easyocr>=1.7             # CPU OCR (pulls torch CPU)
+pydantic>=2.10           # JSON schema validation
+rapidfuzz>=3.0           # player-name matching
+typer>=0.15              # CLI
+pytesseract>=0.3         # optional alt OCR (needs Tesseract binary)

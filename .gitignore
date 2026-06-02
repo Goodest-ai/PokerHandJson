@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+samples/*.mp4
+samples/*.mov
+samples/frames/
+samples/cards/
+samples/*.png
+samples/states*.jsonl
+samples/hands*.json
+hands.json
+debug/
