@@ -49,6 +49,45 @@ uv pip install --python .venv -r requirements.txt
 `hands.json` is an array of hands; low-confidence hands have `needs_review: true` with
 reasons, and a matching annotated PNG in `debug/`.
 
+## Example output (one hand)
+
+```json
+{
+  "hand_id": "Sample_0002_c19",
+  "source": { "site": "PPPoker", "video": "Sample.mp4", "video_offset_sec": 28.0 },
+  "game": { "variant": "NLHE", "format": "cash", "max_seats": 7,
+            "stakes": { "sb": 1.0, "bb": 2.0, "ante": 0.0, "currency": "chips" } },
+  "is_bomb_pot": false,
+  "button_seat": "hero",
+  "hero": { "seat": "hero", "position": "BTN", "hole_cards": ["2c", "Qh"] },
+  "players": [
+    { "seat": "hero", "name": "Goodest", "position": "BTN", "starting_stack": 227.85, "is_hero": true, "hole_cards": ["2c", "Qh"] },
+    { "seat": "TR", "name": "Proj. Rolle", "position": "SB", "starting_stack": 29.95 },
+    { "seat": "TL", "name": "karanrai", "position": "BB", "starting_stack": 199.94 },
+    { "seat": "ML", "name": "nsmm", "position": "CO", "starting_stack": 66.46 }
+  ],
+  "board": ["3s", "Ac", "8c"],
+  "streets": [
+    { "name": "preflop", "board": [], "pot_after": 22.0, "actions": [
+        { "seat": "TR", "position": "SB", "action": "post_sb", "amount": 1.0 },
+        { "seat": "TL", "position": "BB", "action": "post_bb", "amount": 2.0 },
+        { "seat": "ML", "position": "CO", "action": "call", "amount": 2.0, "to": 2.0 },
+        { "seat": "hero", "position": "BTN", "action": "call", "amount": 2.0, "to": 2.0 },
+        { "seat": "TR", "position": "SB", "action": "raise", "amount": 7.0, "to": 9.0 },
+        { "seat": "hero", "position": "BTN", "action": "fold" } ] },
+    { "name": "flop", "board": ["3s", "Ac", "8c"], "pot_after": 22.0, "actions": [] }
+  ],
+  "showdown": [ { "seat": "ML", "position": "CO", "result": "win", "amount": 12.9 } ],
+  "result": { "pot": 22.0, "rake": 0.0, "hero_net": -2.0 },
+  "confidence": 0.7,
+  "needs_review": false,
+  "review_reasons": []
+}
+```
+
+Seats are referenced by a stable physical id (`hero`, `TL`/`TR` top, `ML`/`MR` middle,
+`LL`/`LR` lower); `position` carries the poker label derived from the dealer button.
+
 ## Calibrating a different resolution / layout
 
 ROIs are normalized, but were tuned for **1180×2556 portrait**. To recalibrate:
