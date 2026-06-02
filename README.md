@@ -88,6 +88,21 @@ reasons, and a matching annotated PNG in `debug/`.
 Seats are referenced by a stable physical id (`hero`, `TL`/`TR` top, `ML`/`MR` middle,
 `LL`/`LR` lower); `position` carries the poker label derived from the dealer button.
 
+## Continuing on another machine
+
+```bash
+git clone https://github.com/Goodest-ai/PokerHandJson.git
+cd PokerHandJson
+uv python install 3.12
+uv venv --python 3.12 .venv
+uv pip install --python .venv -r requirements.txt
+```
+Then drop a recording into `samples/` (the sample video and all caches/outputs are
+gitignored, so they don't come with the clone) and run `extract`. On first run EasyOCR
+downloads its models automatically. `CLAUDE.md` + `tasks/` carry the full project context
+so you (or an AI assistant) can continue without re-explaining anything. If your phone
+records at a resolution other than 1180×2556 portrait, recalibrate the layout (below).
+
 ## Calibrating a different resolution / layout
 
 ROIs are normalized, but were tuned for **1180×2556 portrait**. To recalibrate:
