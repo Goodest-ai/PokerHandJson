@@ -336,14 +336,17 @@ def reconstruct_hand(index, frames, video_period=20) -> HandRecon:
     button, blind_seats = (None, {})
     if not h.is_bomb:
         button, blind_seats = _detect_blinds_button(frames, occ, h.blinds)
-    # prefer the detected dealer-button disc when available (also works for bomb pots)
-    disc = _mode([f.button_seat for f in frames if f.button_seat in occ])
-    if disc:
-        button = disc
-        if not blind_seats and not h.is_bomb and len(occ) >= 2:
-            bi = occ.index(disc)
-            blind_seats = {"sb": occ[(bi + 1) % len(occ)],
-                           "bb": occ[(bi + 2) % len(occ)]}
+    # Blinds (read from actual chip posts) are ground truth for the button.
+    # Fall back to the detected dealer disc only when blinds gave us nothing
+    # (e.g. bomb pots, which have no blinds).
+    if button is None:
+        disc = _mode([f.button_seat for f in frames if f.button_seat in occ])
+        if disc:
+            button = disc
+            if not blind_seats and not h.is_bomb and len(occ) >= 2:
+                bi = occ.index(disc)
+                blind_seats = {"sb": occ[(bi + 1) % len(occ)],
+                               "bb": occ[(bi + 2) % len(occ)]}
     h.button_seat = button
     positions = assign_positions(occ, button)
 
