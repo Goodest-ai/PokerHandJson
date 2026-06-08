@@ -1,90 +1,82 @@
-"""Convert a HandRecon into the validated schema.Hand JSON, with QA checks."""
+"""Build a validated schema.Hand from a HandRecon, then run the validation gate."""
 from __future__ import annotations
 
 import os
-from typing import Optional
 
 from . import schema
 from .reconstruct import HandRecon
+from .validation import validate
 
-CHIP_TOLERANCE = 0.10   # 10% mismatch allowed before flagging chip-conservation
-
-
-def _street_to_schema(st, positions) -> schema.Street:
-    actions = []
-    for a in st.actions:
-        actions.append(schema.PlayerAction(
-            seat=a.seat, position=positions.get(a.seat),
-            action=a.action, amount=round(a.amount, 2),
-            to=(round(a.to, 2) if a.to is not None else None),
-            all_in=a.all_in,
-        ))
-    return schema.Street(name=st.name, board=st.new_cards, actions=actions,
-                         pot_after=st.pot_after)
+# Game rule for this table: 7-2 offsuit bounty worth 3bb (configurable).
+BOUNTY_ACTIVE = True
+BOUNTY_TYPE = "72o"
+BOUNTY_VALUE_BB = 3.0
 
 
-def _qa(h: HandRecon, hand: schema.Hand) -> tuple[float, bool, list[str]]:
-    reasons: list[str] = []
-    conf = 1.0
-
-    # incomplete hand (joined mid-hand or counter unknown)
-    if h.index is None:
-        reasons.append("unknown hand counter")
-    if h.n_frames < 3:
-        reasons.append("very few frames captured")
-
-    # button / positions
-    if h.button_seat is None:
-        reasons.append("dealer button not determined")
-        conf -= 0.2
-
-    # hero hole cards
-    hero = h.players.get("hero")
-    if hero and not hero.hole_cards:
-        reasons.append("hero hole cards not read")
-        conf -= 0.2
-
-    # players with no actions but who reached showdown / changed stack
-    acted = {a.seat for st in hand.streets for a in st.actions}
-    for seat, p in h.players.items():
-        if seat == "hero":
-            continue
-        if seat not in acted and not h.is_bomb:
-            reasons.append(f"no actions captured for {seat}")
-            conf -= 0.1
-
-    # chip conservation: total wagered ~= final pot
-    wagered = sum(a.amount for st in hand.streets for a in st.actions)
-    if h.pot_total and wagered > 0:
-        rel = abs(wagered - h.pot_total) / h.pot_total
-        if rel > CHIP_TOLERANCE:
-            reasons.append(f"chip mismatch: wagered {wagered:.2f} vs pot {h.pot_total:.2f}")
-            conf -= 0.2
-
-    conf = max(0.0, round(conf, 2))
-    return conf, bool(reasons), reasons
+def _action_to_schema(a, positions) -> schema.PlayerAction:
+    return schema.PlayerAction(
+        seat=a.seat, position=positions.get(a.seat), action=a.action,
+        amount=round(a.amount, 2), to=(round(a.to, 2) if a.to is not None else None),
+        all_in=a.all_in, inferred=a.inferred,
+    )
 
 
-def build_hand(h: HandRecon, seq: int, video_name: str = "",
-               max_seats: int = 7) -> schema.Hand:
+def _is_72o(cards) -> bool:
+    if not cards or len(cards) != 2:
+        return False
+    ranks = {c[0] for c in cards}
+    suits = {c[1] for c in cards}
+    return ranks == {"7", "2"} and len(suits) == 2
+
+
+def _confidence(h: HandRecon) -> schema.Confidence:
+    hero = [schema.CardRead(card=c, conf=round(cf, 2))
+            for c, cf in zip(h.players.get("hero").hole_cards or [], h.hero_conf)] \
+        if "hero" in h.players and h.players["hero"].hole_cards else []
+    board = [schema.CardRead(card=c, conf=round(cf, 2))
+             for c, cf in zip(h.board, h.board_conf)]
+    stacks = {sid: round(p.stack_conf, 2) for sid, p in h.players.items()}
+    card_confs = [c.conf for c in hero + board]
+    min_card = min(card_confs) if card_confs else 0.0
+    min_stack = min(stacks.values()) if stacks else 0.0
+    return schema.Confidence(
+        hand_level=round(min(min_card, min_stack), 2),
+        hero_cards=hero, board=board, stacks=stacks,
+        min_card_conf=round(min_card, 2), min_stack_conf=round(min_stack, 2),
+    )
+
+
+def build_hand(h: HandRecon, seq: int, video_name: str = "", max_seats: int = 7,
+               disp_pot: float = 0.0) -> schema.Hand:
     positions = {seat: p.position for seat, p in h.players.items()}
-    sb, bb = (h.blinds or (None, None))
+    sb, bb = (h.blinds or (0.0, 0.0))
 
-    players = []
-    for seat, p in h.players.items():
-        players.append(schema.Player(
-            seat=seat, name=p.name, position=p.position,
-            starting_stack=p.starting_stack, is_hero=p.is_hero,
-            hole_cards=p.hole_cards,
-        ))
+    players = [schema.Player(
+        seat=seat, name=p.name, position=p.position, starting_stack=p.starting_stack,
+        end_stack=p.end_stack, is_hero=p.is_hero, hole_cards=p.hole_cards,
+        stack_conf=round(p.stack_conf, 2),
+    ) for seat, p in h.players.items()]
 
-    showdown = []
-    for entry in h.showdown:
-        result, seat, amount = entry
-        showdown.append(schema.ShowdownEntry(
-            seat=seat, position=positions.get(seat), cards=None,
-            result=result, amount=amount,
-        ))
+    streets = [schema.Street(
+        name=st.name, board=st.new_cards, pot_after=st.pot_after,
+        actions=[_action_to_schema(a, positions) for a in st.actions],
+    ) for st in h.streets]
+
+    showdown = [schema.ShowdownEntry(
+        seat=e["seat"], position=e.get("position"), cards=e.get("cards"),
+        result=e.get("result"), amount=round(e.get("amount", 0.0), 2),
+    ) for e in h.showdown]
+
+    pots = [schema.Pot(amount=round(p["amount"], 2), eligible=p["eligible"]) for p in h.pots]
+
+    # bounty: active by rule; only confirm collection for HERO (villain cards unread)
+    hero_cards = h.players["hero"].hole_cards if "hero" in h.players else None
+    hero_won = any(e["seat"] == "hero" and e["result"] == "win" for e in h.showdown)
+    bounty = schema.Bounty(
+        active=BOUNTY_ACTIVE, type=BOUNTY_TYPE, value_bb=BOUNTY_VALUE_BB,
+        holder_seat=("hero" if (hero_won and _is_72o(hero_cards)) else None),
+        collected=bool(hero_won and _is_72o(hero_cards)),
+    )
 
     counter = f"c{h.index}" if h.index is not None else "c?"
     stem = os.path.splitext(os.path.basename(video_name))[0] or "clip"
@@ -93,26 +85,25 @@ def build_hand(h: HandRecon, seq: int, video_name: str = "",
         source=schema.Source(video=os.path.basename(video_name),
                              video_offset_sec=round(h.t_start, 1)),
         game=schema.Game(max_seats=max_seats,
-                         stakes=schema.Stakes(sb=sb or 0, bb=bb or 0, ante=h.ante)),
-        table_id=None,
+                         stakes=schema.Stakes(sb=sb, bb=bb, ante=h.ante)),
         is_bomb_pot=h.is_bomb,
         button_seat=h.button_seat,
-        hero={"seat": "hero",
-              "position": positions.get("hero"),
-              "hole_cards": (h.players["hero"].hole_cards if "hero" in h.players else None)},
+        hero={"seat": "hero", "position": positions.get("hero"), "hole_cards": hero_cards},
         players=players,
         board=h.board,
-        streets=[_street_to_schema(st, positions) for st in h.streets],
+        streets=streets,
+        pots=pots,
         showdown=showdown,
-        result=schema.Result(pot=h.pot_total, rake=0.0, hero_net=h.hero_net),
+        result=schema.Result(pot=h.pot_total, rake=h.rake, uncalled_returned=round(h.uncalled, 2),
+                             hero_net=h.hero_net, hero_net_stack=h.hero_net_stack),
+        bounty=bounty,
+        confidence=_confidence(h),
     )
-    conf, needs_review, reasons = _qa(h, hand)
-    hand.confidence = conf
-    hand.needs_review = needs_review
-    hand.review_reasons = reasons
+    hand.validation = validate(h, hand, disp_pot)
+    hand.needs_review = not hand.validation.gradeable
+    hand.review_reasons = hand.validation.failures
     return hand
 
 
-def build_session(hands: list[HandRecon], video_name: str = "",
-                  max_seats: int = 7) -> list[schema.Hand]:
+def build_session(hands: list[HandRecon], video_name: str = "", max_seats: int = 7):
     return [build_hand(h, i + 1, video_name, max_seats) for i, h in enumerate(hands)]

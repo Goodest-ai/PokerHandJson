@@ -10,7 +10,7 @@ import time
 
 import typer
 
-from .export import summary, write_hands_json, write_per_hand
+from .export import coverage_report, summary, write_hands_json, write_per_hand
 from .handhistory import build_session
 from .layout import Layout
 from .reconstruct import reconstruct_session
@@ -64,6 +64,7 @@ def extract(
         n = render_overlays(video, layout, hands, debug_dir)
         typer.echo(f"rendered {n} debug overlays -> {debug_dir}")
     typer.echo(summary(hands))
+    typer.echo(coverage_report(hands))
     typer.echo(f"\nwrote {out}")
 
 
@@ -89,6 +90,7 @@ def recon(
         n = render_overlays(video, layout, hands, debug_dir)
         typer.echo(f"rendered {n} debug overlays -> {debug_dir}")
     typer.echo(summary(hands))
+    typer.echo(coverage_report(hands))
     typer.echo(f"\nwrote {out}")
 
 

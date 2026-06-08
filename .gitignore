@@ -1,12 +1,17 @@
 .venv/
 __pycache__/
 *.pyc
+
+# media + generated artifacts (bring your own clip; outputs are regenerated)
 samples/*.mp4
 samples/*.mov
 samples/frames/
 samples/cards/
 samples/*.png
-samples/states*.jsonl
-samples/hands*.json
-hands.json
+samples/*.jsonl
+samples/*.json
 debug/
+
+# root-level output JSON (hands.json, first.json, etc.) — layouts/*.json stays tracked
+/*.json
+/*.jsonl
