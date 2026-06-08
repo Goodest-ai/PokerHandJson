@@ -69,13 +69,17 @@ def build_hand(h: HandRecon, seq: int, video_name: str = "", max_seats: int = 7,
 
     pots = [schema.Pot(amount=round(p["amount"], 2), eligible=p["eligible"]) for p in h.pots]
 
-    # bounty: active by rule; only confirm collection for HERO (villain cards unread)
+    # bounty: the 7-2o bounty is a preflop-play side bet, so it is inactive in bomb
+    # pots (no preflop). holder_seat is set only when the 7-2o holder is KNOWN (we read
+    # hero's cards; villains' are unread). collected only if that seat won with 7-2o.
     hero_cards = h.players["hero"].hole_cards if "hero" in h.players else None
     hero_won = any(e["seat"] == "hero" and e["result"] == "win" for e in h.showdown)
+    hero_has_72o = _is_72o(hero_cards)
     bounty = schema.Bounty(
-        active=BOUNTY_ACTIVE, type=BOUNTY_TYPE, value_bb=BOUNTY_VALUE_BB,
-        holder_seat=("hero" if (hero_won and _is_72o(hero_cards)) else None),
-        collected=bool(hero_won and _is_72o(hero_cards)),
+        active=BOUNTY_ACTIVE and not h.is_bomb,
+        type=BOUNTY_TYPE, value_bb=BOUNTY_VALUE_BB,
+        holder_seat=("hero" if hero_has_72o else None),
+        collected=bool(hero_has_72o and hero_won),
     )
 
     counter = f"c{h.index}" if h.index is not None else "c?"

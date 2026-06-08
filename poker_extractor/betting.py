@@ -162,19 +162,36 @@ def simulate_street(order: list, first_idx: int, committed: dict,
     return actions, current_bet, committed, live, flags
 
 
-def account(committed: dict):
-    """Given total committed per seat across the whole hand, return
-    (pot, uncalled_returned, uncalled_seat). Uncalled excess of the single
-    largest commitment over the next-largest is returned (not in the pot)."""
-    amts = sorted(((round(v, 2), k) for k, v in committed.items() if v > EPS), reverse=True)
-    total = round(sum(v for v, _ in amts), 2)
-    if len(amts) < 2:
-        if amts:                         # one player committed -> all returned
-            return 0.0, amts[0][0], amts[0][1]
-        return 0.0, 0.0, None
-    top, second = amts[0][0], amts[1][0]
-    uncalled = round(max(0.0, top - second), 2)
-    return round(total - uncalled, 2), uncalled, (amts[0][1] if uncalled > EPS else None)
+def account_by_street(street_data):
+    """Live-aware pot accounting, street by street.
+
+    `street_data` = list of (contribs:{seat:amount_this_street}, folded_this:set,
+    live_after:set). A chip is in the pot only if it was matched by another player
+    who stayed live; chips matched only by players who FOLDED are dead money (still
+    in the pot), but the aggressor's own excess over the highest *live* call is
+    returned uncalled. This makes an all-fold-to-a-raise collect just the dead
+    blinds (the raise is returned), per the room's convention.
+
+    Returns (total_pot, uncalled_by_seat:{seat:amount}, pot_after:[cumulative per street]).
+    """
+    pot = 0.0
+    uncalled: dict = {}
+    pot_after = []
+    for contribs, folded_this, live_after in street_data:
+        # folded players' chips this street are dead money in the pot
+        for p, amt in contribs.items():
+            if p in folded_this and amt > EPS:
+                pot += amt
+        # among players still live, the matched level is the 2nd-highest contribution
+        live_amts = sorted((contribs.get(p, 0.0) for p in live_after), reverse=True)
+        matched = live_amts[1] if len(live_amts) >= 2 else 0.0
+        for p in live_after:
+            c = contribs.get(p, 0.0)
+            pot += min(c, matched)
+            if c > matched + EPS:
+                uncalled[p] = round(uncalled.get(p, 0.0) + (c - matched), 2)
+        pot_after.append(round(pot, 2))
+    return round(pot, 2), uncalled, pot_after
 
 
 def side_pots(committed: dict, contenders: set):

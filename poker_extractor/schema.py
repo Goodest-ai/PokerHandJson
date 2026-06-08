@@ -102,7 +102,8 @@ class ValidationChecks(BaseModel):
     actions_complete: bool = False
     actions_ordered: bool = False
     no_double_act: bool = False
-    board_prefix_consistent: bool = False
+    position_consistent: bool = False        # positions match button_seat deterministically
+    board_concat_consistent: bool = False    # per-street boards concatenate to final board
     streets_well_formed: bool = False
     pot_reconciles: bool = False
     hero_net_reconciles: bool = False

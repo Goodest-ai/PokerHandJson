@@ -43,9 +43,15 @@ bomb counter, positions/button, per-street actions) -> `handhistory.py` + `schem
 - Sample clip: hero = "Goodest", 4 seats occupied (Goodest, karanrai, Proj. Rolle, nsmm).
 
 ## Status / next steps
-M0–M5 done (see `tasks/todo.md`). Open: villain showdown cards (winner currently from
-stack deltas), performance (template-match ranks; OCR cards only when board count
-changes), verify side-seat bet ROIs (MR/LL/LR) when occupied, strict action ordering.
+M0–M5 done, plus two data-integrity hardening passes: a position-ordered betting-round
+reducer (`betting.py`) and a strict **validation gate** (`validation.py`, 10 checks ->
+`gradeable`). Pot accounting is **live-aware** (all-fold-to-a-raise collects only the dead
+blinds). On `Sample.mp4`: 3/4 hands gradeable & correct. **Feed only `validation.gradeable`
+hands downstream.** See `HANDOFF.md` (pickup doc) and `SCHEMA.md` (output contract).
+
+Open: **villain showdown hole cards are not read** by the CV layer (the one real gap;
+`showdown.cards` for villains = null); performance (~6 s/frame — template-match ranks, OCR
+cards only when board count changes); verify side-seat bet ROIs (MR/LL/LR) when occupied.
 
 ## Conventions
 - Validate OCR ROIs from real detections (`scripts/ocr_dump.py`), not by eye.

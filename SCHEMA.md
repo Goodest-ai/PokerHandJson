@@ -41,8 +41,10 @@ Seats use stable physical ids: `hero` (bottom), `TL/TR` (top), `ML/MR` (middle),
 ## Streets and the `amount` convention  *(critical)*
 
 `streets` is an ordered list of `{ name, board, actions, pot_after }`:
-- `name` ∈ `preflop|flop|turn|river`. `board` = the NEW cards shown that street
-  (`flop` = 3, `turn` = 1, `river` = 1). Per-street boards are exact prefixes of `board`.
+- `name` ∈ `preflop|flop|turn|river`.
+- **Board convention:** each street lists ONLY the cards dealt **on that street** —
+  `preflop` = `[]`, `flop` = 3, `turn` = 1, `river` = 1. The **concatenation** of all
+  street boards equals the top-level `board` exactly (checked by `board_concat_consistent`).
 - `pot_after` = cumulative **matched** pot through that street; **non-decreasing** by
   construction (recomputed from action amounts, not from the noisy on-screen pot).
 
@@ -58,8 +60,15 @@ Each action `{ seat, position, action, amount, to, all_in, inferred }`:
   make chips reconcile — only to keep the betting sequence complete and ordered.
 
 **Reconciliation:** `Σ amount (all actions)` = total chips committed = `pot + uncalled_returned`.
-An uncalled bet (excess of the largest commitment over the next-largest) is returned and is
-**not** in the pot. Awards reconcile as `Σ gross_award + rake == pot`.
+Awards reconcile as `Σ gross_award + rake == pot`.
+
+**Pot accounting is live-aware, per street.** Chips a player commits are in the pot only if
+*matched by another player who stayed live*. Chips that were "matched" only by players who
+then **folded** are dead money (still in the pot), but the aggressor's excess over the highest
+*live* call is **returned uncalled**. Consequence: when everyone folds to a raise, the raiser
+collects only the dead blinds/antes and the **entire raise is returned** (e.g. SB 1 + BB 2,
+UTG raises to 10, all fold → `pot = 3`, `uncalled_returned = 10`, not `pot = 5`). All-in
+short calls produce the matched main/side pots in `pots[]`.
 
 ## Result, pots, rake
 
@@ -76,9 +85,13 @@ An uncalled bet (excess of the largest commitment over the next-largest) is retu
 ## Bounty
 
 `bounty = { active, type:"72o", value_bb:3, holder_seat, collected }` — the table's 7-2
-offsuit bounty. `active`/`type`/`value_bb` are the game rule. `holder_seat`/`collected` are
-only asserted when **verifiable** (hero shown to win with 7-2o); villain 7-2o wins require
-villain hole cards (not yet read) and are left `null`/`false` rather than guessed.
+offsuit bounty.
+- `active` = the bounty is in play this hand. It is **`false` in bomb pots** (no preflop
+  play); `true` otherwise.
+- `holder_seat` = the seat **dealt** 7-2 offsuit when that is **known**. We read hero's cards,
+  so this is `hero` iff hero holds 7-2o, else `null` (villains' cards are unread, so a villain
+  72o holder cannot be asserted and stays `null` — never guessed).
+- `collected` = `true` only if the 7-2o holder **won a pot** with it at showdown.
 
 ## Confidence
 
@@ -95,9 +108,10 @@ validation: {
     actions_complete,        // every dealt-in player accounted for; betting closed
     actions_ordered,         // correct betting order, no rule contradictions
     no_double_act,           // no seat acts twice in a row within a street
-    board_prefix_consistent, // each street board is a prefix of the final board
+    position_consistent,     // every position matches what button_seat implies
+    board_concat_consistent, // per-street boards concatenate exactly to the final board
     streets_well_formed,     // card counts per street + pot_after monotonic
-    pot_reconciles,          // Σ amounts − uncalled == pot, and awards + rake == pot
+    pot_reconciles,          // settled_pot == Σ contributed − uncalled, and awards + rake == pot
     hero_net_reconciles,     // action-accounted hero_net agrees with stack delta
     hero_cards_present,      // hero's two hole cards were read
     min_card_conf_ok         // all card reads ≥ 0.60 confidence

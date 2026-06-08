@@ -6,7 +6,7 @@ Checks are intentionally strict: a wrong value is worse than a missing one.
 from __future__ import annotations
 
 from . import schema
-from .reconstruct import HandRecon
+from .reconstruct import DEAL_ORDER, HandRecon, assign_positions
 
 POST = {"post_sb", "post_bb", "post_ante"}
 MIN_CARD_CONF = 0.60
@@ -50,13 +50,26 @@ def validate(h: HandRecon, hand: schema.Hand, disp_pot) -> schema.Validation:
     actions_ordered = no_double and not unclosed and not contradictions
     f.extend(contradictions)
 
-    # --- board prefix + streets well formed ---
+    # --- position consistency: positions are determined by button_seat ---
+    seats = {p.seat for p in hand.players}
+    occ_order = [s for s in DEAL_ORDER if s in seats]
+    expected_pos = assign_positions(occ_order, hand.button_seat)
+    position_consistent = hand.button_seat is not None and all(
+        p.position == expected_pos.get(p.seat) for p in hand.players)
+    if hand.button_seat is None:
+        f.append("button_seat unknown -> positions undetermined")
+    elif not position_consistent:
+        bad = [(p.seat, p.position, expected_pos.get(p.seat))
+               for p in hand.players if p.position != expected_pos.get(p.seat)]
+        f.append(f"positions inconsistent with button {hand.button_seat}: {bad}")
+
+    # --- board concatenation: per-street boards must concatenate to the final board ---
     cum = []
     for st in hand.streets:
         cum += st.board
-    board_prefix = (cum == hand.board[: len(cum)])
-    if not board_prefix:
-        f.append(f"street boards {cum} not a prefix of final board {hand.board}")
+    board_concat = (cum == hand.board)
+    if not board_concat:
+        f.append(f"street boards {cum} do not concatenate to final board {hand.board}")
 
     streets_ok = True
     pa_prev = -1.0
@@ -70,7 +83,7 @@ def validate(h: HandRecon, hand: schema.Hand, disp_pot) -> schema.Validation:
                 streets_ok = False
                 f.append(f"pot decreased at {st.name}: {st.pot_after} < {pa_prev}")
             pa_prev = max(pa_prev, st.pot_after)
-    if not streets_ok and board_prefix:
+    if not streets_ok and board_concat:
         f.append("streets not well-formed (card counts or pot monotonicity)")
 
     # --- pot reconciles: amounts -> pot, awards + rake == pot ---
@@ -119,7 +132,8 @@ def validate(h: HandRecon, hand: schema.Hand, disp_pot) -> schema.Validation:
         actions_complete=actions_complete,
         actions_ordered=actions_ordered,
         no_double_act=no_double,
-        board_prefix_consistent=board_prefix,
+        position_consistent=position_consistent,
+        board_concat_consistent=board_concat,
         streets_well_formed=streets_ok,
         pot_reconciles=pot_reconciles,
         hero_net_reconciles=hero_net_ok,

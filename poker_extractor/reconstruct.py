@@ -325,17 +325,18 @@ def reconstruct_hand(index, frames, occ, starts, next_starts, period, prev_butto
         if end is not None and starts.get(sid) is not None and end - starts[sid] > 0.5:
             winner_hint.add(sid)
 
-    committed_total = {s: 0.0 for s in occ}
     allin_seats: set = set()
     live = set(occ)
-    streets = []
+    street_recs = []   # (name, newcards, acts, contribs, folded_this, live_after)
 
     # ----- preflop -----
     pf_actions = []
     if h.is_bomb:
+        contribs = {}
         for sid in order:
             pf_actions.append(Action(sid, "post_ante", h.ante, h.ante))
-            committed_total[sid] += h.ante
+            contribs[sid] = h.ante
+        street_recs.append(("preflop", [], pf_actions, contribs, set(), set(occ)))
     else:
         sb_amt, bb_amt = h.blinds if h.blinds else (0.0, 0.0)
         committed = {s: 0.0 for s in occ}
@@ -348,14 +349,14 @@ def reconstruct_hand(index, frames, occ, starts, next_starts, period, prev_butto
         seeded = {blind_seats.get("sb"): sb_amt, blind_seats.get("bb"): bb_amt}
         obs = betting.extract_observations(by_street["preflop"], occ, seeded)
         first_idx = 3 if n >= 4 else 0
+        live_before = set(live)
         acts, _cur, committed, live, flags = betting.simulate_street(
             order, first_idx, committed, bb_amt, obs, live, allin_seats, winner_hint)
         pf_actions += acts
         h.sim_flags += [f"preflop: {x}" for x in flags]
-        for s in occ:
-            committed_total[s] += committed[s]
         allin_seats |= {a.seat for a in acts if a.all_in}
-    streets.append(("preflop", [], pf_actions))
+        street_recs.append(("preflop", [], pf_actions, dict(committed),
+                            live_before - live, set(live)))
 
     # ----- postflop streets, derived strictly from final board length -----
     nb = len(final_board)
@@ -368,34 +369,32 @@ def reconstruct_hand(index, frames, occ, starts, next_starts, period, prev_butto
         defs.append(("river", [final_board[4]]))
     for stname, newcards in defs:
         if len([s for s in live if s not in allin_seats]) <= 1:
-            streets.append((stname, newcards, []))           # no betting possible
+            street_recs.append((stname, newcards, [], {}, set(), set(live)))
             continue
         committed = {s: 0.0 for s in occ}
         obs = betting.extract_observations(by_street[stname], occ, {})
+        live_before = set(live)
         acts, _cur, committed, live, flags = betting.simulate_street(
             order, 1, committed, 0.0, obs, live, allin_seats, winner_hint)
         h.sim_flags += [f"{stname}: {x}" for x in flags]
-        for s in occ:
-            committed_total[s] += committed[s]
         allin_seats |= {a.seat for a in acts if a.all_in}
-        streets.append((stname, newcards, acts))
+        street_recs.append((stname, newcards, acts, dict(committed),
+                            live_before - live, set(live)))
 
-    # ----- chip accounting -----
-    pot, uncalled, uncalled_seat = betting.account(committed_total)
-    eff_committed = dict(committed_total)
-    if uncalled_seat:
-        eff_committed[uncalled_seat] = round(eff_committed[uncalled_seat] - uncalled, 2)
-    h.pot_total, h.uncalled, h.committed = pot, uncalled, eff_committed
+    # ----- chip accounting (live-aware, per street) -----
+    committed_total = {s: 0.0 for s in occ}
+    for (_n, _nc, _a, contribs, _f, _l) in street_recs:
+        for s, amt in contribs.items():
+            committed_total[s] = round(committed_total.get(s, 0.0) + amt, 2)
+    pot, uncalled_by_seat, pot_after_list = betting.account_by_street(
+        [(c, f, l) for (_n, _nc, _a, c, f, l) in street_recs])
+    eff_committed = {s: round(committed_total[s] - uncalled_by_seat.get(s, 0.0), 2) for s in occ}
+    h.pot_total = pot
+    h.uncalled = round(sum(uncalled_by_seat.values()), 2)
+    h.committed = eff_committed
 
-    # pot_after per street = cumulative matched commitment (non-decreasing)
-    run, street_objs = 0.0, []
-    cum = {s: 0.0 for s in occ}
-    for (stname, newcards, acts) in streets:
-        for a in acts:
-            cum[a.seat] = round(cum[a.seat] + a.amount, 2)
-        matched = _matched_pot(cum)
-        run = max(run, matched)
-        street_objs.append(StreetRecon(stname, newcards, acts, round(run, 2)))
+    street_objs = [StreetRecon(name, nc, acts, pot_after_list[i])
+                   for i, (name, nc, acts, _c, _f, _l) in enumerate(street_recs)]
     h.streets = street_objs
 
     # ----- settled end stacks, winners, gross awards, rake, hero_net -----
@@ -454,16 +453,6 @@ def reconstruct_hand(index, frames, occ, starts, next_starts, period, prev_butto
                                     if f.seats.get(sid)]) or 0.0, 2),
         )
     return h
-
-
-def _matched_pot(cum):
-    """Pot from cumulative committed, returning the uncalled excess of the top
-    contributor (mirrors betting.account but for a running tally)."""
-    amts = sorted((v for v in cum.values() if v > EPS), reverse=True)
-    total = sum(amts)
-    if len(amts) < 2:
-        return 0.0
-    return round(total - max(0.0, amts[0] - amts[1]), 2)
 
 
 def _settle_end(last_inhand, next_start, start, pot):
